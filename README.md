@@ -8,6 +8,8 @@ Give your AI assistant a real residential-proxy toolbox. `proxy302-mcp` is a [Mo
 
 [中文说明](README.zh-CN.md)
 
+[![proxy302/proxy302-mcp MCP server](https://glama.ai/mcp/servers/proxy302/proxy302-mcp/badges/score.svg)](https://glama.ai/mcp/servers/proxy302/proxy302-mcp)
+
 <p align="center"><img src="https://raw.githubusercontent.com/proxy302/proxy302-mcp/main/docs/images/how-it-works.svg" alt="How it works: your AI assistant talks to proxy302-mcp on your machine, which calls the Proxy302 API with your key and fetches pages through a residential IP" width="100%"></p>
 
 > v1 is deliberately **read-only and spend-free**: it never buys, renews or tops up anything. The one write it can do (creating a dynamic proxy credential) is free, off by default, and only bills traffic when you actually use it.
