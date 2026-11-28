@@ -42,8 +42,8 @@ describe('client', () => {
     const c = new Proxy302Client({ apiKey: 'a:b', fetchImpl: (async (u: URL, init: RequestInit) => { seen = { url: String(u), auth: (init.headers as Record<string, string>).authorization, headers: init.headers as Record<string, string> }; return envelope({ data: [] }); }) as never });
     await c.areas('country', undefined, 'ger');
     expect(seen!.url).toBe('https://proxy302.com/open_api/v3/proxy/area/country?name=ger');
-    expect(seen!.headers['x-proxy302-client']).toBe('proxy302-mcp/0.2.0');
-    expect(seen!.headers['user-agent']).toBe('proxy302-mcp/0.2.0');
+    expect(seen!.headers['x-proxy302-client']).toBe('proxy302-mcp/0.3.0');
+    expect(seen!.headers['user-agent']).toBe('proxy302-mcp/0.3.0');
     expect(seen!.auth).toBe(`Basic ${Buffer.from('a:b').toString('base64')}`);
   });
   it('turns non-zero envelope codes into errors even on HTTP 200', async () => {
