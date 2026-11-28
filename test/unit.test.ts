@@ -236,6 +236,38 @@ describe('MCP tools', () => {
     expect(old.wallet_balance_ptc).toBe('unavailable');
     expect(old.traffic_remaining).toBe('1.00 GB');
   });
+  it('fetch_url creates a budget proxy for a country with none and fetches in one call; a fresh 407 is retried (2026-11-29)', async () => {
+    let hits = 0;
+    const proxy = http.createServer((req, res) => {
+      hits += 1;
+      if (hits === 1) { res.statusCode = 407; res.end('not yet'); return; }
+      res.setHeader('content-type', 'text/html'); res.end('<html><body><h1>Hallo</h1></body></html>');
+    });
+    await new Promise<void>(r => proxy.listen(0, '127.0.0.1', r));
+    try {
+      const port = (proxy.address() as AddressInfo).port;
+      const bodies: Array<Record<string, unknown>> = [];
+      const client = await connect((async (u: URL, init: RequestInit) => {
+        if (u.pathname.endsWith('/area/country')) return envelope({ data: [{ id: 81, name: 'Germany', code: 'DE' }] });
+        if (u.pathname.includes('/tokens/dynamic/traffic')) return envelope({ data: [], total: 0 });
+        if (u.pathname.endsWith('/api/proxy/dynamic/traffic')) {
+          bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return envelope({ token_id: 11, username: 'uu', password: 'pp', host: '127.0.0.1', port, protocol: 'http' });
+        }
+        return envelope(null, 404, 'nope');
+      }) as never);
+      const r = await client.callTool({ name: 'fetch_url', arguments: { url: 'http://example.test/', country: 'DE' } });
+      const parts = (r as { content: Array<{ text: string }> }).content;
+      expect(JSON.parse(parts[0]!.text)).toMatchObject({ via: { token_id: 11, area: 'Germany', created: true, billed_from: 'traffic_package' }, status: 200 });
+      expect(parts[1]!.text).toContain('# Hallo');
+      expect(hits).toBe(2);
+      expect(bodies).toEqual([{ s: 3, protocol: 'http', country_id: 81, state_id: 0, city_id: 0, idempotency_key: 'mcp-81-0-0-http-budget' }]);
+      const no = await client.callTool({ name: 'fetch_url', arguments: { url: 'http://example.test/', country: 'DE', create_if_missing: false } });
+      expect(no.isError).toBe(true);
+      expect(text(no)).toMatch(/create_if_missing=true/);
+      expect(bodies.length).toBe(1);
+    } finally { proxy.close(); }
+  }, 15_000);
   it('surfaces API errors as tool errors, not crashes', async () => {
     const client = await connect((async () => envelope(null, 401, 'invalid API credential')) as never);
     const r = await client.callTool({ name: 'get_account_usage', arguments: {} });

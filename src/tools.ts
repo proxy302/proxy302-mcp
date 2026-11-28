@@ -85,6 +85,35 @@ const NO_TRAFFIC_PACKAGE = new Set([
   'No unexpired traffic pool matches the selected provider configuration',
 ]);
 
+/** Create a dynamic proxy (free; traffic billed per GB on use). Same idempotency key as before, so a retry never makes a second one.
+ *  Like the Proxy302 console: with no traffic package for this line the wallet pays per GB (the API refuses a wallet that cannot
+ *  cover the pay-as-you-go hold). */
+async function createDynamic(client: Proxy302Client, o: { c: Area; s?: Area; ci?: Area; protocol: 'http' | 'socks5'; line: 'budget' | 'premium'; isp?: string }) {
+  const key = `mcp-${o.c.id}-${o.s?.id ?? 0}-${o.ci?.id ?? 0}-${o.protocol}-${o.line}${o.isp ? `-${o.isp}` : ''}`;
+  const body = { s: o.line === 'premium' ? 1 : 3, protocol: o.protocol, country_id: o.c.id, state_id: o.s?.id ?? 0, city_id: o.ci?.id ?? 0, ...(o.isp ? { isp: o.isp } : {}) };
+  let billedFrom: 'traffic_package' | 'wallet' = 'traffic_package';
+  const out = await client.generateDynamic({ ...body, idempotency_key: key }).catch((e: unknown) => {
+    if (!(e instanceof Proxy302Error && NO_TRAFFIC_PACKAGE.has(e.message))) throw e;
+    billedFrom = 'wallet';
+    return client.generateDynamic({ ...body, billing_mode: 'payg_wallet', idempotency_key: `${key}-payg` });
+  });
+  return { out, billedFrom };
+}
+
+/** A proxy created a moment ago can be refused (407) or not answer until the gateway has picked it up: retry a few times. */
+async function fetchFresh(url: string, endpoint: ProxyEndpoint, opts: Parameters<typeof fetchThroughProxy>[2], fresh: boolean, waitMs = 3000) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await fetchThroughProxy(url, endpoint, opts);
+      if (!fresh || result.status !== 407 || attempt >= 3) return result;
+    } catch (e) {
+      // An https tunnel refused by the proxy throws "Proxy response (407) …"; a timeout to the site is not retried.
+      if (!fresh || attempt >= 3 || !/\b407\b|ECONNRESET|other side closed|socket hang up/i.test((e as Error).message)) throw e;
+    }
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+  }
+}
+
 export function registerTools(server: McpServer, client: Proxy302Client): void {
   server.registerTool('get_account_usage', {
     title: 'Account, traffic balance and usage',
@@ -192,16 +221,7 @@ export function registerTools(server: McpServer, client: Proxy302Client): void {
     if (!create_if_missing) {
       throw new Proxy302Error(`No existing ${protocol} ${line} dynamic proxy for ${label}${ispOption ? ` on ${ispOption.label}` : ''}. Call again with create_if_missing=true to create one (free to create; billed per GB on use).`);
     }
-    const key = `mcp-${c.id}-${s?.id ?? 0}-${ci?.id ?? 0}-${protocol}-${line}${ispOption ? `-${ispOption.key}` : ''}`;
-    const body = { s: line === 'premium' ? 1 : 3, protocol, country_id: c.id, state_id: s?.id ?? 0, city_id: ci?.id ?? 0, ...(ispOption ? { isp: ispOption.key } : {}) };
-    // Like the Proxy302 console: with no traffic package for this line the wallet pays per GB (the API refuses a wallet
-    // that cannot cover the pay-as-you-go hold). A wallet-only account could never create a proxy here before.
-    let billedFrom: 'traffic_package' | 'wallet' = 'traffic_package';
-    const out = await client.generateDynamic({ ...body, idempotency_key: key }).catch((e: unknown) => {
-      if (!(e instanceof Proxy302Error && NO_TRAFFIC_PACKAGE.has(e.message))) throw e;
-      billedFrom = 'wallet';
-      return client.generateDynamic({ ...body, billing_mode: 'payg_wallet', idempotency_key: `${key}-payg` });
-    });
+    const { out, billedFrom } = await createDynamic(client, { c, s, ci, protocol, line, isp: ispOption?.key });
     return ok(withSession({
       reused: false, token_id: out.token_id, billed_from: billedFrom, line, area: [label, ispOption?.label].filter(Boolean).join(' - '), protocol: out.protocol,
       host: out.host, port: out.port, username: out.username, password: out.password,
@@ -270,37 +290,51 @@ export function registerTools(server: McpServer, client: Proxy302Client): void {
 
   server.registerTool('fetch_url', {
     title: 'Fetch a web page through a Proxy302 proxy',
-    description: 'Request a URL from your machine through one of your Proxy302 proxies (optionally exiting in a given country) and return the page as Markdown, plain text or raw. No JavaScript rendering: for JS-heavy sites use a browser with the proxy URL from get_dynamic_proxy. Uses your proxy traffic.',
+    description: 'Request a URL from your machine through a Proxy302 residential IP in a given country and return the page as Markdown, plain text or raw, in one call. '
+      + 'Uses one of your dynamic proxies for that country; if you have none, it creates one on the budget line (free to create, like get_dynamic_proxy) unless create_if_missing=false. '
+      + 'Traffic is billed per GB from a traffic package for that line if you have one, otherwise from the wallet. '
+      + 'A plain HTTP request without JavaScript rendering: for JS-heavy sites use a browser with the proxy URL from get_dynamic_proxy.',
     inputSchema: {
       url: z.string().url(),
-      country: z.string().optional().describe('Exit country; picks one of your dynamic proxies for it'),
-      token_id: z.union([z.number(), z.string()]).optional().describe('Use a specific proxy from list_my_proxies'),
+      country: z.string().optional().describe('Exit country (name, ISO code or id), e.g. "DE"'),
+      token_id: z.union([z.number(), z.string()]).optional().describe('Use a specific proxy from list_my_proxies instead'),
+      create_if_missing: z.boolean().default(true).describe('With a country and no proxy for it yet: create one on the budget line (free to create). false = only use existing proxies'),
       format: z.enum(['markdown', 'text', 'raw']).default('markdown'),
       max_chars: z.number().int().min(500).max(200000).default(20000),
     },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, safe(async ({ url, country, token_id, format, max_chars }) => {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, safe(async ({ url, country, token_id, create_if_missing, format, max_chars }) => {
     const rows = (await client.tokens('dynamic', 'traffic', { page_size: 200 })).data.filter(r => usable(r) && (r.network ?? 'http') !== 'socks5' && toEndpoint(r));
-    let row: TokenRow | undefined;
+    let via: { token_id: unknown; area: string; created?: true; billed_from?: string };
+    let endpoint: ProxyEndpoint;
     if (token_id !== undefined) {
-      row = rows.find(r => String(r.token_id ?? r.id) === String(token_id));
+      let row = rows.find(r => String(r.token_id ?? r.id) === String(token_id));
       if (!row) {
         const statics = (await client.tokens('static', 'ip', { page_size: 200 })).data.filter(r => usable(r) && toEndpoint(r));
         row = statics.find(r => String(r.token_id ?? r.id) === String(token_id));
       }
       if (!row) throw new Proxy302Error(`Proxy ${token_id} not found, inactive or not an HTTP proxy.`);
+      via = { token_id: row.token_id ?? row.id, area: row.proxy_area || 'any' }; endpoint = toEndpoint(row)!;
     } else if (country) {
       const c = await resolveArea(client, 'country', country);
-      row = rows.find(r => matchesCountry(r, c.name));
-      if (!row) throw new Proxy302Error(`You have no active HTTP dynamic proxy for ${c.name}. Run get_dynamic_proxy with create_if_missing=true first.`);
+      const row = rows.find(r => matchesCountry(r, c.name));
+      if (row) {
+        via = { token_id: row.token_id ?? row.id, area: row.proxy_area || 'any' }; endpoint = toEndpoint(row)!;
+      } else {
+        if (!create_if_missing) throw new Proxy302Error(`You have no active HTTP dynamic proxy for ${c.name}. Call again with create_if_missing=true (free to create; billed per GB on use).`);
+        const { out, billedFrom } = await createDynamic(client, { c, protocol: 'http', line: 'budget' });
+        via = { token_id: out.token_id, area: c.name, created: true, billed_from: billedFrom };
+        endpoint = { host: out.host, port: Number(out.port), username: out.username, password: out.password };
+      }
     } else {
-      row = rows[0];
-      if (!row) throw new Proxy302Error('You have no active dynamic proxy yet. Run get_dynamic_proxy with create_if_missing=true first.');
+      const row = rows[0];
+      if (!row) throw new Proxy302Error('You have no active dynamic proxy yet. Pass a country (one is created for it), or run get_dynamic_proxy first.');
+      via = { token_id: row.token_id ?? row.id, area: row.proxy_area || 'any' }; endpoint = toEndpoint(row)!;
     }
-    const result = await fetchThroughProxy(url, toEndpoint(row)!, { format, maxChars: max_chars });
+    const result = await fetchFresh(url, endpoint, { format, maxChars: max_chars }, via.created === true);
     return {
       content: [
-        { type: 'text' as const, text: JSON.stringify({ via: { token_id: row.token_id ?? row.id, area: row.proxy_area || 'any' }, status: result.status, final_url: result.finalUrl, content_type: result.contentType, truncated: result.truncated }) },
+        { type: 'text' as const, text: JSON.stringify({ via, status: result.status, final_url: result.finalUrl, content_type: result.contentType, truncated: result.truncated }) },
         { type: 'text' as const, text: result.content },
       ],
     };

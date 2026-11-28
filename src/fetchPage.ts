@@ -44,7 +44,10 @@ export async function fetchThroughProxy(
     return { url: rawUrl, finalUrl: res.url || rawUrl, status: res.status, contentType, format, truncated, content: text };
   } catch (e) {
     if (e instanceof Proxy302Error) throw e;
-    throw new Proxy302Error(`Request through the proxy failed: ${(e as Error).message}`);
+    // undici says only "fetch failed"; the reason (a 407 from the proxy, a reset, a timeout) is in the cause.
+    const cause = (e as { cause?: { message?: string; code?: string } }).cause;
+    const why = [cause?.code, cause?.message].filter(Boolean).join(' ');
+    throw new Proxy302Error(`Request through the proxy failed: ${(e as Error).message}${why ? ` (${why})` : ''}`);
   } finally {
     await agent.close().catch(() => undefined);
   }

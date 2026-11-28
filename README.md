@@ -12,7 +12,7 @@ Give your AI assistant a real residential-proxy toolbox. `proxy302-mcp` is a [Mo
 
 <p align="center"><img src="https://raw.githubusercontent.com/proxy302/proxy302-mcp/main/docs/images/how-it-works.svg" alt="How it works: your AI assistant talks to proxy302-mcp on your machine, which calls the Proxy302 API with your key and fetches pages through a residential IP" width="100%"></p>
 
-> v1 is deliberately **read-only and spend-free**: it never buys, renews or tops up anything. The one write it can do (creating a dynamic proxy credential) is free, off by default, and only bills traffic when you actually use it.
+> v1 is deliberately **read-only and spend-free**: it never buys, renews or tops up anything. The one write it can do (creating a dynamic proxy credential) is free and only bills traffic when you actually use it: `get_dynamic_proxy` creates one only with `create_if_missing=true`; `fetch_url` with a country creates one on the budget line when you have none (pass `create_if_missing=false` to stop that).
 
 ## Hosted server (no install)
 
@@ -114,7 +114,7 @@ Bonus: Proxy302 credits **1 PTC** to paid accounts the first time a call through
 | `list_isps` | ISPs the premium line can target in a country |
 | `rotate_ip` | New exit IP for sticky proxies: returns a fresh-session URL that switches at once |
 | `list_my_proxies` | Your dynamic proxies and static IPs, passwords masked unless asked |
-| `fetch_url` | Request a URL through your proxy (optionally from a given country) and return Markdown, text or raw |
+| `fetch_url` | Fetch a URL through a residential IP in a given country and return Markdown, text or raw, in one call (creates a budget-line proxy for that country if you have none) |
 
 Not in v1, on purpose: purchases, renewals, top-ups.
 

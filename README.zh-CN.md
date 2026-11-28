@@ -10,7 +10,7 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/proxy302/proxy302-mcp/main/docs/images/how-it-works.svg" alt="工作原理：AI 助手调用你电脑上的 proxy302-mcp，它用你的密钥调用 Proxy302 接口，并通过住宅 IP 抓取网页" width="100%"></p>
 
-> v1 只做只读、不花钱的功能：不购买、不续费、不充值。唯一的写操作（创建动态代理凭证）免费、默认关闭，只在你真正使用时才按流量计费。
+> v1 只做只读、不花钱的功能：不购买、不续费、不充值。唯一的写操作（创建动态代理凭证）免费，只在你真正使用时才按流量计费：`get_dynamic_proxy` 只在 `create_if_missing=true` 时创建；`fetch_url` 指定国家且你还没有该国代理时，会在低价线自动建一条（传 `create_if_missing=false` 可关掉）。
 
 ## 不用安装：直接连官方托管的服务器
 
@@ -95,7 +95,7 @@ claude mcp add proxy302 -e PROXY302_API_KEY="<key id>:<secret>" -- npx -y github
 | `list_isps` | 某国优质线路可指定的运营商 |
 | `rotate_ip` | 粘性代理换出口 IP：返回一个新会话的地址，立即生效 |
 | `list_my_proxies` | 你的动态代理和静态 IP，密码默认打码 |
-| `fetch_url` | 通过你的代理（可指定出口国家）请求网址，返回 Markdown、纯文本或原文 |
+| `fetch_url` | 用指定国家的住宅 IP 请求网址，一步返回 Markdown、纯文本或原文（没有该国代理时自动在低价线建一条） |
 
 ## 示例
 
