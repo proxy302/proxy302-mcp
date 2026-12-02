@@ -1,0 +1,39 @@
+# Publishes the npm package "proxy302-mcp" with npm trusted publishing (OIDC, no npm token).
+# npm side (package settings -> Trusted publisher -> GitHub Actions): organization "proxy302", repository "proxy302-mcp",
+# workflow "publish-npm.yml", environment left empty.
+# Release: bump "version" in package.json, then push a tag v<version> (or run this workflow by hand).
+# The same v* tag also starts publish-mcp-registry.yml, which publishes server.json (its own version) to the MCP Registry.
+name: publish-npm
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: |
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" || npm install -g npm@latest
+          npm --version
+      # A tag vX.Y.Z must match package.json, so a mistyped tag never publishes another version.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have="$(node -p 'require("./package.json").version')"
+          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME does not match package.json version $have"; exit 1; }
+      # npm ci runs "prepare", which builds dist/.
+      - run: npm ci
+      - run: npm test
+      - run: npm publish --provenance --access public
