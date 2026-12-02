@@ -1,9 +1,10 @@
 name: Publish to MCP Registry
 
+# Run by hand, or push a tag registry-v<server.json version>. Plain v* tags belong to publish-npm.yml.
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    tags: ["registry-v*"]
 
 jobs:
   publish:
